@@ -45,6 +45,11 @@
             color: #b00020;
             font-weight: bold;
         }
+        #classification-table td.duplicate-cell {
+            background-color: #ff6666 !important;
+            color: #000;
+            font-weight: bold;
+        }
     </style>
 
     <p id="status">Wczytywanie danych...</p>
@@ -144,6 +149,71 @@
                     // Indeks kolumny Róż. czasu
                     const timeIndex = headers.indexOf("Róż. czasu");
 
+                    // Kolumny wykorzystywane do wykrywania powtórzeń
+                    const duplicateGroups = {
+                        qualification: [
+                            "Q1_1", "Q1_2", "Q1_3",
+                            "Q1_4", "Q1_5", "Q1_6",
+                            "Q2_1", "Q2_2", "Q2_3",
+                            "Q2_4", "Q2_5", "Q2_6"
+                        ],
+
+                        qp: [
+                            "typ_qp1", "typ_qp2", "typ_qp3"
+                        ],
+
+                        race: [
+                            "typ_w1", "typ_w2", "typ_w3",
+                            "typ_w4", "typ_w5"
+                        ],
+
+                        sprint: [
+                            "typ_sd1", "typ_sd2", "typ_sd3"
+                        ]
+                    };
+
+                    // Pobieranie indeksów kolumn CSV
+                    const duplicateIndexes = {};
+
+                    Object.entries(duplicateGroups).forEach(([group, names]) => {
+                        duplicateIndexes[group] = names.map(name => ({
+                            name,
+                            index: headers.indexOf(name)
+                        }));
+
+                        const missingColumns = duplicateIndexes[group]
+                            .filter(item => item.index === -1)
+                            .map(item => item.name);
+
+                        if (missingColumns.length > 0) {
+                            throw new Error(
+                                "Brak kolumn do wykrywania powtórzeń: " +
+                                missingColumns.join(", ")
+                            );
+                        }
+                    });
+
+                    // Funkcja wykrywająca powtarzające się wartości
+                    function findDuplicates(values) {
+                        const counts = new Map();
+
+                        values.forEach(value => {
+                            const normalized = String(value ?? "").trim();
+
+                            if (normalized !== "") {
+                                counts.set(
+                                    normalized,
+                                    (counts.get(normalized) || 0) + 1
+                                );
+                            }
+                        });
+
+                        return new Set(
+                            [...counts.entries()]
+                                .filter(([value, count]) => count > 1)
+                                .map(([value]) => value)
+                        );
+                    }
                     const missing = columns.filter((column, i) =>
                         indexes[i] === -1
                     );
@@ -254,6 +324,73 @@
                     rankedRows.forEach(item => {
                         const tr = document.createElement("tr");
 
+                        // Wykrywanie powtórzeń w aktualnym wierszu CSV
+                    const row = item.row;
+
+                    // Q1 i Q2: wspólne sprawdzanie 12 komórek
+                    const qualificationValues = duplicateIndexes.qualification.map(
+                        column => row[column.index]
+                    );
+                    
+                    const qualificationDuplicates =
+                        findDuplicates(qualificationValues);
+                    
+                    const hasQualificationDuplicates =
+                        qualificationDuplicates.size > 0;
+
+                    // QP1, QP2, QP3
+                    const qpDuplicates = findDuplicates(
+                        duplicateIndexes.qp.map(column => row[column.index])
+                    );
+
+                    // Wyścigi: w1-w5
+                    const raceDuplicates = findDuplicates(
+                        duplicateIndexes.race.map(column => row[column.index])
+                    );
+
+                    // Sprint: SD1-SD3
+                    const sprintDuplicates = findDuplicates(
+                        duplicateIndexes.sprint.map(column => row[column.index])
+                    );
+
+                    // Lista komórek przeznaczonych do pokolorowania
+                    const redCells = new Set();
+
+                    if (hasQualificationDuplicates) {
+                        redCells.add("Q1");
+                        redCells.add("Q2");
+                    }
+
+                    // Przypisanie powtórzeń do QP
+                    duplicateIndexes.qp.forEach(column => {
+                        const value = String(row[column.index] ?? "").trim();
+
+                        if (value !== "" && qpDuplicates.has(value)) {
+                            const target = column.name.replace("typ_", "").toUpperCase();
+                            redCells.add(target);
+                        }
+                    });
+
+                    // Przypisanie powtórzeń do wyścigów
+                    duplicateIndexes.race.forEach(column => {
+                        const value = String(row[column.index] ?? "").trim();
+
+                        if (value !== "" && raceDuplicates.has(value)) {
+                            const target = column.name.replace("typ_", "");
+                            redCells.add(target);
+                        }
+                    });
+
+                    // Przypisanie powtórzeń do sprintów
+                    duplicateIndexes.sprint.forEach(column => {
+                        const value = String(row[column.index] ?? "").trim();
+
+                        if (value !== "" && sprintDuplicates.has(value)) {
+                            const target = column.name.replace("typ_", "").toUpperCase();
+                            redCells.add(target);
+                        }
+                    });
+
                         const positionCell = document.createElement("td");
                         positionCell.textContent = item.position;
                         tr.appendChild(positionCell);
@@ -262,9 +399,16 @@
                         pointsCell.textContent = item.points;
                         tr.appendChild(pointsCell);
 
-                        indexes.forEach(index => {
+                        indexes.forEach((index, i) => {
                             const td = document.createElement("td");
+                        
                             td.textContent = item.row[index] ?? "";
+                        
+                            // Sprawdzenie, czy komórka ma być czerwona
+                            if (redCells.has(columns[i])) {
+                                td.classList.add("duplicate-cell");
+                            }
+
                             tr.appendChild(td);
                         });
 
