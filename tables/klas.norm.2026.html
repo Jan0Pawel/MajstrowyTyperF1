@@ -41,6 +41,13 @@
             background: #e0eaff;
         }
 
+        /* Oznaczenie powtarzających się nazw */
+        #classification-table td.duplicate {
+            background: #ffcccc !important;
+            color: #b00020;
+            font-weight: bold;
+        }
+
         #classification-table .error {
             color: #b00020;
             font-weight: bold;
@@ -70,6 +77,20 @@
                 "bonusy", "Róż. czasu", "PENALTY"
             ];
 
+            // Zbiory kontrolowane pod kątem powtórzeń
+            const duplicateGroups = {
+                qp: ["typ_qp1", "typ_qp2", "typ_qp3"],
+
+                w: ["typ_w1", "typ_w2", "typ_w3", "typ_w4", "typ_w5"],
+
+                q: [
+                    "Q1_1", "Q1_2", "Q1_3",
+                    "Q1_4", "Q1_5", "Q1_6",
+                    "Q2_1", "Q2_2", "Q2_3",
+                    "Q2_4", "Q2_5", "Q2_6"
+                ]
+            };
+
             const section = document.getElementById("classification-table");
             const content = document.getElementById("classification-content");
             const csvFile = content.dataset.csvFile;
@@ -86,6 +107,32 @@
                     .map(line =>
                         line.split(";").map(value => value.trim())
                     );
+            }
+
+            // Normalizacja nazwy do porównania
+            function normalizeName(value) {
+                return String(value ?? "")
+                    .trim()
+                    .toLocaleLowerCase("pl");
+            }
+
+            // Wykrywanie nazw występujących więcej niż raz
+            function findDuplicates(row, groupIndexes) {
+                const counts = new Map();
+
+                groupIndexes.forEach(index => {
+                    const name = normalizeName(row[index]);
+
+                    if (!name) return;
+
+                    counts.set(name, (counts.get(name) || 0) + 1);
+                });
+
+                return new Set(
+                    [...counts.entries()]
+                        .filter(([name, count]) => count > 1)
+                        .map(([name]) => name)
+                );
             }
 
             async function loadTable() {
@@ -150,6 +197,51 @@
                             missing.join(", ")
                         );
                     }
+
+                    // Indeksy kolumn wykorzystywanych do kontroli duplikatów
+                    const qpIndexes = duplicateGroups.qp.map(name =>
+                        headers.indexOf(name)
+                    );
+
+                    const wIndexes = duplicateGroups.w.map(name =>
+                        headers.indexOf(name)
+                    );
+
+                    const qIndexes = duplicateGroups.q.map(name =>
+                        headers.indexOf(name)
+                    );
+
+                    const duplicateColumns = [
+                        ...duplicateGroups.qp,
+                        ...duplicateGroups.w,
+                        ...duplicateGroups.q
+                    ];
+
+                    const missingDuplicateColumns =
+                        duplicateColumns.filter(name =>
+                            !headers.includes(name)
+                        );
+
+                    if (missingDuplicateColumns.length > 0) {
+                        throw new Error(
+                            "Brak kolumn do kontroli powtórzeń: " +
+                            missingDuplicateColumns.join(", ")
+                        );
+                    }
+
+                    // Mapowanie kolumn źródłowych na widoczne
+                    const qpTargets = ["QP1", "QP2", "QP3"].map(name =>
+                        columns.indexOf(name)
+                    );
+
+                    const wTargets = ["w1", "w2", "w3", "w4", "w5"].map(name =>
+                        columns.indexOf(name)
+                    );
+
+                    const qTargets = [
+                        columns.indexOf("Q1"),
+                        columns.indexOf("Q2")
+                    ];
 
                     // Odczyt tabeli punktacji
                     const scoringHeaders = scoringRows[0].map(header =>
@@ -244,6 +336,13 @@
                     rankedRows.forEach(item => {
                         const tr = document.createElement("tr");
 
+                        const row = item.row;
+
+                        // Wykrywanie duplikatów w trzech niezależnych zbiorach
+                        const qpDuplicates = findDuplicates(row, qpIndexes);
+                        const wDuplicates = findDuplicates(row, wIndexes);
+                        const qDuplicates = findDuplicates(row, qIndexes);
+
                         const positionCell = document.createElement("td");
                         positionCell.textContent = item.position;
                         tr.appendChild(positionCell);
@@ -252,9 +351,46 @@
                         pointsCell.textContent = item.points;
                         tr.appendChild(pointsCell);
 
-                        indexes.forEach(index => {
+                        // Generowanie komórek tabeli
+                        indexes.forEach((index, columnIndex) => {
                             const td = document.createElement("td");
-                            td.textContent = item.row[index] ?? "";
+
+                            td.textContent = row[index] ?? "";
+
+                            // Kontrola QP1, QP2, QP3
+                            qpTargets.forEach((target, i) => {
+                                if (
+                                    columnIndex === target &&
+                                    qpDuplicates.has(
+                                        normalizeName(row[qpIndexes[i]])
+                                    ) &&
+                                    normalizeName(row[qpIndexes[i]])
+                                ) {
+                                    td.classList.add("duplicate");
+                                }
+                            });
+
+                            // Kontrola w1, w2, w3, w4, w5
+                            wTargets.forEach((target, i) => {
+                                if (
+                                    columnIndex === target &&
+                                    wDuplicates.has(
+                                        normalizeName(row[wIndexes[i]])
+                                    ) &&
+                                    normalizeName(row[wIndexes[i]])
+                                ) {
+                                    td.classList.add("duplicate");
+                                }
+                            });
+
+                            // Kontrola wspólnego zbioru Q1 i Q2
+                            if (
+                                qDuplicates.size > 0 &&
+                                qTargets.includes(columnIndex)
+                            ) {
+                                td.classList.add("duplicate");
+                            }
+
                             tr.appendChild(td);
                         });
 
